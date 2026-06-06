@@ -1,0 +1,17 @@
+{
+  "name": "busy-beavers-logjam-river",
+  "version": "1.0.0",
+  "description": "Busy Beavers: Logjam River — a self-contained idle/management game for CrazyGames.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

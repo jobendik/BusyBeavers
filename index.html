@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0d1b2a" />
+<title>Busy Beavers: Logjam River</title>
+</head>
+<body>
+<div id="app">
+  <div id="stageWrap">
+    <canvas id="game"></canvas>
+    <div id="surgeTint"></div>
+
+    <div id="topbar">
+      <div class="coinbox">
+        <div class="amt"><span class="coin-ico"></span><span id="coinAmt">0</span></div>
+        <div class="rate" id="coinRate">0 / sec</div>
+      </div>
+      <div id="acornBox" title="Golden Acorns (prestige)" aria-label="Golden Acorns"><span class="acorn-ico"></span><span id="acornAmt">0</span></div>
+      <button id="trophyBtn" aria-label="Achievements">🏆<span class="hud-dot"></span></button>
+      <button id="gearBtn" aria-label="Settings">⚙</button>
+    </div>
+
+    <div id="statusRow">
+      <div id="surgeWrap"><div id="surgeFill"></div><div id="surgeLbl">GNAW TO SURGE</div></div>
+      <div id="lostBox">💧 <span id="lostAmt">0</span>/min lost</div>
+    </div>
+
+    <div id="questBar"></div>
+
+    <div id="tapHint"><span class="arrow">👇</span><span id="tapHintTxt">TAP &amp; HOLD to GNAW</span></div>
+
+    <button id="boostBtn"><span>▶ 2× Boost</span><span class="pip" id="boostPip">90s</span></button>
+
+    <div id="sheet">
+      <div id="tabs">
+        <div class="tab active" data-tab="crew">🦫 Crew<span class="dot"></span></div>
+        <div class="tab" data-tab="upg">🛠 Upgrades<span class="dot"></span></div>
+        <div class="tab" data-tab="exp">🗺 Expand<span class="dot"></span></div>
+      </div>
+      <div id="buyModes">
+        <span class="bm-lbl">Buy</span>
+        <div class="bm active" data-amt="1">×1</div>
+        <div class="bm" data-amt="10">×10</div>
+        <div class="bm" data-amt="max">Max</div>
+      </div>
+      <div id="cards"></div>
+    </div>
+
+    <div id="banner"><div class="bn" id="bannerTxt"></div></div>
+
+    <!-- Modals -->
+    <div class="modal-bg" id="offlineModal">
+      <div class="modal">
+        <h2>🦫 Welcome back!</h2>
+        <p>Your river kept floating while you were away.</p>
+        <div class="big" id="offlineAmt">+0</div>
+        <p id="offlineSub" style="font-size:12px;opacity:.7;"></p>
+        <div class="row">
+          <button class="btn ad" id="offlineDouble">▶ Double it (2×)</button>
+          <button class="btn primary" id="offlineCollect">Collect</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-bg" id="prestigeModal">
+      <div class="modal">
+        <h2>🌊 Release the Grand Dam?</h2>
+        <p>Flood the valley and start fresh — but keep permanent <b>Golden Acorns</b> that multiply <i>all</i> future income.</p>
+        <p>You will earn:</p>
+        <div class="big"><span class="acorn-ico" style="width:22px;height:26px;"></span> <span id="prestigeGainAmt">0</span></div>
+        <p id="prestigeSub" style="font-size:12.5px;opacity:.8;"></p>
+        <div class="row">
+          <button class="btn danger" id="prestigeGo">Release!</button>
+          <button class="btn ghost" id="prestigeCancel">Not yet</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-bg" id="dailyModal">
+      <div class="modal">
+        <h2>📅 Daily Visit</h2>
+        <p id="dailyStreakTxt">Day 1 streak!</p>
+        <div class="big" id="dailyReward">+0</div>
+        <p style="font-size:12px;opacity:.7;">Come back tomorrow to grow your streak.</p>
+        <div class="row"><button class="btn primary" id="dailyClaim">Claim</button></div>
+      </div>
+    </div>
+
+    <div class="modal-bg" id="achModal">
+      <div class="modal">
+        <h2>🏆 Achievements</h2>
+        <p id="achCount" style="font-size:12.5px;opacity:.75;margin-top:0;">0 / 0 unlocked</p>
+        <div id="achGrid"></div>
+        <div class="row"><button class="btn primary" id="closeAch">Close</button></div>
+      </div>
+    </div>
+
+    <div class="modal-bg" id="settingsModal">
+      <div class="modal">
+        <h2>⚙ Settings</h2>
+        <div class="settings-line">Sound <div class="toggle on" id="tgSound"></div></div>
+        <div class="settings-line">Music drone <div class="toggle on" id="tgMusic"></div></div>
+        <div class="settings-line">Vibration <div class="toggle on" id="tgHaptics"></div></div>
+        <div class="settings-line">Reduced motion <div class="toggle" id="tgMotion"></div></div>
+        <div class="row" style="margin-top:12px;">
+          <button class="btn ad" id="inviteBtn">👋 Invite friends</button>
+        </div>
+        <div class="row">
+          <button class="btn ghost" id="openPrestige">🌊 Prestige</button>
+          <button class="btn danger" id="hardReset">Hard Reset</button>
+        </div>
+        <div class="row"><button class="btn primary" id="closeSettings">Close</button></div>
+        <div class="credits">Busy Beavers: Logjam River — a tiny self-contained idle. Tap &amp; hold to gnaw, route the river, watch it run itself.</div>
+      </div>
+    </div>
+
+    <div id="loadVeil">
+      <div class="logo">🦫 Busy Beavers</div>
+      <div class="sub">Logjam River</div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
