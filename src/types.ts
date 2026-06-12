@@ -3,7 +3,7 @@
  * ====================================================================== */
 
 /** How an upgrade's level is applied in the economy. */
-export type UpgradeKind = 'mult' | 'auto' | 'speed' | 'route';
+export type UpgradeKind = 'mult' | 'auto' | 'speed' | 'surge' | 'lucky';
 
 export interface Upgrade {
   id: string;
@@ -27,21 +27,39 @@ export interface Worker {
   desc: string;
 }
 
-export interface ForkSpec {
-  x: number;
-  y: number;
+/** Permanent prestige perk bought with Golden Acorns in the Acorn Grove. */
+export interface Perk {
+  id: string;
+  name: string;
+  icon: string;
+  desc: string;
+  /** Acorn cost of level n (0-based): baseCost + n * costStep. */
+  baseCost: number;
+  costStep: number;
+  max: number;
 }
+
+/** Visual decoration theme for a river section. */
+export type TreeStyle = 'round' | 'pine' | 'birch' | 'autumn' | 'dock' | 'ice' | 'mystic';
+export type AmbientKind = 'leaf' | 'petal' | 'snow' | 'firefly' | 'spark' | 'none';
 
 export interface Section {
   name: string;
   station: string;
   product: string;
-  sky: [string, string];
+  icon: string;
+  sky: [string, string, string];
+  hill: string;
   water: string;
   deep: string;
+  shore: string;
   leaf: string;
+  leafDark: string;
+  ground: string;
   accent: string;
-  forks: ForkSpec[];
+  treeStyle: TreeStyle;
+  ambient: AmbientKind;
+  tagline: string;
 }
 
 export type QuestType =
@@ -65,17 +83,8 @@ export interface Quest {
   key?: string;
   target: number;
   title: string;
+  icon: string;
   reward: QuestReward;
-}
-
-/** A live, routable fork in the river. `_sx/_sy` cache its on-screen hit box. */
-export interface Fork {
-  x: number;
-  y: number;
-  dir: number;
-  ideal: number;
-  _sx?: number;
-  _sy?: number;
 }
 
 export interface Surge {
@@ -83,6 +92,20 @@ export interface Surge {
   mult: number;
   timeLeft: number;
   lastGnaw: number;
+}
+
+/** A live logjam blocking the river (attention-hook event). Transient: never
+ *  persists across a reload (migration always resets it). */
+export interface Jam {
+  active: boolean;
+  timeLeft: number;
+  tapsLeft: number;
+}
+
+/** Countdown timers (seconds of live play) until the next river events. */
+export interface EventTimers {
+  jamIn: number;
+  goldIn: number;
 }
 
 export interface Daily {
@@ -97,8 +120,9 @@ export interface Stats {
   workersHired: number;
   prestiges: number;
   lifetimeAcorns: number;
-  lostThisMin: number;
-  lostShown: number;
+  jamsCleared: number;
+  goldenCaught: number;
+  perksBought: number;
 }
 
 export interface Settings {
@@ -131,13 +155,17 @@ export interface GameState {
   coins: number;
   totalEarnedRun: number;
   totalEarnedAll: number;
+  /** Held (spendable) Golden Acorns. The income bonus uses stats.lifetimeAcorns. */
   acorns: number;
   upgrades: Record<string, number>;
   workers: Record<string, number>;
+  perks: Record<string, number>;
   achievements: Record<string, boolean>;
   section: number;
-  forks: Fork[];
   surge: Surge;
+  frenzyTimeLeft: number;
+  jam: Jam;
+  events: EventTimers;
   boostTimeLeft: number;
   boostCooldownLeft: number;
   firstWorkerHired: boolean;
@@ -157,9 +185,10 @@ export interface Log {
   x: number;
   wob: number;
   ridden: boolean;
-  lost: boolean;
+  golden: boolean;
   swell: number;
   manual: boolean;
+  age: number;
   dead?: boolean;
 }
 
@@ -173,10 +202,12 @@ export interface Particle {
   col: string;
   size: number;
   g: number;
-  drift?: boolean;
+  kind?: 'dot' | 'leaf' | 'snow' | 'firefly' | 'smoke' | 'ring' | 'spark';
+  rot?: number;
+  vr?: number;
 }
 
-export type BeaverRole = 'gnawer' | 'floater' | 'millwright';
+export type BeaverRole = 'gnawer' | 'floater' | 'millwright' | 'hauler';
 
 export interface Beaver {
   role: BeaverRole;
@@ -188,6 +219,7 @@ export interface Beaver {
   state: string;
   timer: number;
   hop: number;
+  dir: number;
 }
 
 export interface CoinFly {
@@ -204,6 +236,7 @@ export interface FloatNum {
   txt: string;
   col: string;
   t: number;
+  big?: boolean;
 }
 
 export interface SceneApi {
@@ -216,8 +249,9 @@ export interface SceneApi {
 export interface FxApi {
   burst: (x: number, y: number, sec: number, n: number) => void;
   splashFx: (x: number, y: number) => void;
-  floatNum: (x: number, y: number, txt: string, col?: string) => void;
+  floatNum: (x: number, y: number, txt: string, col?: string, big?: boolean) => void;
   spawnCoinFly: (x: number, y: number) => void;
+  confetti: (x: number, y: number, n: number) => void;
 }
 
 export interface UpdatersApi {
@@ -228,6 +262,13 @@ export interface UpdatersApi {
   updateBeavers: (dt: number) => void;
   updateSpawner: (dt: number) => void;
   syncBeavers: () => void;
+}
+
+/** Hooks the world layer exposes for event spawning (jam / golden log). */
+export interface WorldEventsApi {
+  spawnJam: () => void;
+  clearJamVisual: (broken: boolean) => void;
+  spawnGoldenLog: () => void;
 }
 
 /**
@@ -261,10 +302,11 @@ export interface GameRuntime {
   sheetH?: number;
   time?: number;
   render?: (dt: number) => void;
-  _spawnLog?: (lost: boolean) => void;
+  _spawnLog?: (golden: boolean) => void;
   _updaters?: UpdatersApi;
   _scene?: SceneApi;
   _fx?: FxApi;
+  _events?: WorldEventsApi;
   _updateGnaw?: (dt: number) => void;
   _measureSheet?: () => void;
   // Transient render-scratch fields (gradients, squash/bounce timers, accs).
@@ -281,8 +323,10 @@ export interface UIRefs {
   surgeFill?: HTMLElement | null;
   surgeWrap?: HTMLElement | null;
   surgeLbl?: HTMLElement | null;
-  lostBox?: HTMLElement | null;
-  lostAmt?: HTMLElement | null;
+  jamChip?: HTMLElement | null;
+  secName?: HTMLElement | null;
+  secFill?: HTMLElement | null;
+  secPct?: HTMLElement | null;
   cards?: HTMLElement | null;
   questBar?: HTMLElement | null;
   boostBtn?: HTMLElement | null;

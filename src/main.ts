@@ -8,6 +8,7 @@ import { CFG } from './config';
 import { SECTIONS } from './data/sections';
 import { UPGRADES } from './data/upgrades';
 import { WORKERS } from './data/workers';
+import { PERKS } from './data/perks';
 import { QUESTS } from './data/quests';
 import { S, setS, Game } from './core/store';
 import { newState, resetRun } from './core/state';
@@ -15,12 +16,16 @@ import { migrate, saveGame, loadGame, clearSave } from './core/save';
 import {
   upgradeCost, workerCost, sectionCost, canUnlockSection,
   valuePerLog, passiveCps, idleCps, workerLogsPerSec, autoGnawLogsPerSec,
-  routeEff, multUpgrades, multWorkers, sectionMult, acornMult,
+  multUpgrades, multWorkers, sectionMult, acornMult,
   prestigeYield, prestigeGain,
   tryBuyUpgrade, tryHireWorker, tryUnlockSection, tryPrestige, gnawComplete,
-  tickEconomy, computeOffline, grantOffline,
+  tickEconomy, tickEvents, tapJam, catchGolden, jamReward,
+  computeOffline, grantOffline, grantCoins, grantAcorns,
   upgradeBulkCost, workerBulkCost, upgradeMaxAffordable, workerMaxAffordable,
   tryBuyUpgradeBulk, tryHireWorkerBulk, upgradeRemaining, workerRemaining,
+  perkCost, perkLevel, tryBuyPerk,
+  gnawerMilestoneMult, autoMilestoneMult, surgeMaxMult, surgeDuration,
+  offlineCapHours, goldenRewardMult,
 } from './core/economy';
 import { simulateTimeline } from './core/sim';
 import { ACHIEVEMENTS } from './data/achievements';
@@ -47,10 +52,10 @@ async function boot(): Promise<void> {
   if (isBrowser()) {
     initWorld();   // set up canvas/render/input + the Game._* contract
     buildUI();
-    // tap hint placement — points at Chip on the forest bank (new playfield)
+    // tap hint placement — points at Chip on the forest bank
     const h = document.getElementById('tapHint');
     if (h && !S.firstWorkerHired && (S.stats.trees || 0) < 3) {
-      h.style.display = 'block'; h.style.left = '50%'; h.style.top = '22%'; h.style.transform = 'translateX(-50%)';
+      h.style.display = 'block'; h.style.left = '50%'; h.style.top = '24%'; h.style.transform = 'translateX(-50%)';
     }
     // pre-seed a demo log so the very first frame is alive (0-3s)
     if (Game._spawnLog) { Game._spawnLog(false); }
@@ -76,16 +81,22 @@ async function boot(): Promise<void> {
 
 /* ---- window.__GAME__ : clean testable surface for the headless harness ---- */
 const __API__ = {
-  CFG, SECTIONS, UPGRADES, WORKERS, QUESTS,
+  CFG, SECTIONS, UPGRADES, WORKERS, PERKS, QUESTS,
   newState, migrate, resetRun,
   // economy
   upgradeCost, workerCost, sectionCost, canUnlockSection,
   valuePerLog, passiveCps, idleCps, workerLogsPerSec, autoGnawLogsPerSec,
-  routeEff, multUpgrades, multWorkers, sectionMult, acornMult,
+  multUpgrades, multWorkers, sectionMult, acornMult,
   prestigeYield, prestigeGain,
+  gnawerMilestoneMult, autoMilestoneMult, surgeMaxMult, surgeDuration,
+  offlineCapHours, goldenRewardMult,
   // actions
   tryBuyUpgrade, tryHireWorker, tryUnlockSection, tryPrestige, gnawComplete,
-  tickEconomy, computeOffline, grantOffline,
+  tickEconomy, computeOffline, grantOffline, grantCoins, grantAcorns,
+  // river events
+  tickEvents, tapJam, catchGolden, jamReward,
+  // grove perks
+  perkCost, perkLevel, tryBuyPerk,
   // bulk buying (×N / Max)
   upgradeBulkCost, workerBulkCost, upgradeMaxAffordable, workerMaxAffordable,
   tryBuyUpgradeBulk, tryHireWorkerBulk, upgradeRemaining, workerRemaining,

@@ -6,6 +6,7 @@
  * ====================================================================== */
 import type { Achievement, GameState } from '../types';
 import { ACHIEVEMENTS } from '../data/achievements';
+import { grantAcorns, grantCoins } from './economy';
 
 export function checkAchievements(S: GameState): Achievement[] {
   if (!S.achievements) S.achievements = {};
@@ -16,8 +17,8 @@ export function checkAchievements(S: GameState): Achievement[] {
     try { ok = a.cond(S); } catch { ok = false; }
     if (ok) {
       S.achievements[a.id] = true;
-      if (a.reward?.coins) S.coins += a.reward.coins;
-      if (a.reward?.acorns) S.acorns += a.reward.acorns;
+      if (a.reward?.coins) grantCoins(S, a.reward.coins);
+      if (a.reward?.acorns) grantAcorns(S, a.reward.acorns);
       newly.push(a);
     }
   }

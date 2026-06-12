@@ -8,8 +8,14 @@ export default defineConfig({
     target: 'es2020',
     outDir: 'dist',
     assetsInlineLimit: 0,
+    // Single static bundle, no dynamic imports — and skipping the polyfill
+    // keeps dist/ headlessly importable (node) for the economy sim harness.
+    modulePreload: { polyfill: false },
   },
   server: {
     open: true,
+  },
+  preview: {
+    open: false,   // headless-friendly (CI / sandboxed QA runs)
   },
 });

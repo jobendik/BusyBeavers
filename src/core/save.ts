@@ -5,12 +5,12 @@
  *    are guarded so a save is never lost to a thrown SDK/quota error.
  * ====================================================================== */
 import type { GameState } from '../types';
-import { newState, makeForks } from './state';
+import { newState, freshJam, seedEventTimers, applyPerkStarts } from './state';
 import { nowMs } from '../util/env';
 import { SDK } from '../sdk';
 
-export const SAVE_KEY = 'busybeavers_save_v3';
-export const SAVE_VERSION = 3;
+export const SAVE_KEY = 'busybeavers_save_v3';   // key kept stable across schema bumps (cloud continuity)
+export const SAVE_VERSION = 4;
 
 export function migrate(raw: unknown): GameState {
   if (!raw || typeof raw !== 'object') return newState();
@@ -26,7 +26,19 @@ export function migrate(raw: unknown): GameState {
   if (!S.settings) S.settings = base.settings;
   else { const setR = S.settings as unknown as Record<string, unknown>; const baseSetR = base.settings as unknown as Record<string, unknown>; for (const k in base.settings) { if (!(k in S.settings)) setR[k] = baseSetR[k]; } }
   if (!S.daily) S.daily = base.daily;
-  if (!Array.isArray(S.forks) || !S.forks.length) S.forks = makeForks(S.section || 0);
+  if (!S.perks || typeof S.perks !== 'object') S.perks = {};
+  // v3 -> v4: the fork-routing system was removed; drop its dead artifacts.
+  delete (Sr as Record<string, unknown>).forks;
+  delete S.upgrades?.forks;
+  // v3 -> v4: the acorn income bonus is keyed off LIFETIME acorns; make sure
+  // pre-existing held acorns are counted so nobody's multiplier shrinks.
+  if (S.stats) S.stats.lifetimeAcorns = Math.max(S.stats.lifetimeAcorns || 0, S.acorns || 0);
+  // Transient event state never survives a reload (a stale jam would silently
+  // halve income; stale timers could fire instantly).
+  S.jam = freshJam();
+  S.frenzyTimeLeft = 0;
+  if (!S.events || typeof S.events.jamIn !== 'number' || typeof S.events.goldIn !== 'number') S.events = seedEventTimers();
+  applyPerkStarts(S);
   S.version = SAVE_VERSION;
   return S;
 }
