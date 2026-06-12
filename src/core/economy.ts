@@ -7,13 +7,26 @@ import type { GameState } from '../types';
 import { CFG } from '../config';
 import { UPGRADES, UPG_BY_ID } from '../data/upgrades';
 import { WORKER_BY_ID } from '../data/workers';
-import { clamp, lerp, randi } from '../util/math';
-import { makeForks, resetRun } from './state';
+import { PERK_BY_ID } from '../data/perks';
+import { clamp, lerp, rand, randi } from '../util/math';
+import { freshJam, resetRun } from './state';
 
-interface ValueOpts { surge?: number; boost?: number }
+interface ValueOpts { surge?: number; boost?: number; frenzy?: number }
 
 export function upgLevel(S: GameState, id: string): number { return S.upgrades[id] || 0; }
 export function workerCount(S: GameState, id: string): number { return S.workers[id] || 0; }
+export function perkLevel(S: GameState, id: string): number { return (S.perks && S.perks[id]) || 0; }
+
+/* ---- Currency helpers (acorn grants must always feed the lifetime bonus) ---- */
+export function grantCoins(S: GameState, n: number): void {
+  if (n <= 0) return;
+  S.coins += n; S.totalEarnedRun += n; S.totalEarnedAll += n;
+}
+export function grantAcorns(S: GameState, n: number): void {
+  if (n <= 0) return;
+  S.acorns = (S.acorns || 0) + n;
+  S.stats.lifetimeAcorns = (S.stats.lifetimeAcorns || 0) + n;
+}
 
 // Tier cost factor: scales within-tier costs with the deepest section so old
 // upgrades never become trivial after a section's output jump (anti-telescoping).
@@ -37,6 +50,29 @@ export function sectionCost(S: GameState): number {
 }
 export function canUnlockSection(S: GameState): boolean { return S.section + 1 < CFG.sectionCosts.length; }
 
+/* ---- Crew milestones: the "3 more to ×2!" goal loop ----
+ * Applied ONLY to throughput (Gnawers, Auto-Gnaw). Capped value crews instead
+ * earn a one-time ×2 "mastery" bonus at max staff. Cost growth per milestone
+ * span (~×41 per 25 units at growth 1.16) dwarfs the ×2, so tiers still
+ * re-wall — milestones make shopping fun, they don't break the curve. */
+export function milestonesReached(count: number, thresholds: number[]): number {
+  let n = 0; for (const t of thresholds) { if (count >= t) n++; }
+  return n;
+}
+export function nextMilestone(count: number, thresholds: number[]): number | null {
+  for (const t of thresholds) { if (count < t) return t; }
+  return null;
+}
+export function gnawerMilestoneMult(S: GameState): number {
+  return Math.pow(2, milestonesReached(workerCount(S, 'gnawer'), CFG.crewMilestones));
+}
+export function autoMilestoneMult(S: GameState): number {
+  return Math.pow(2, milestonesReached(upgLevel(S, 'autognaw'), CFG.autoMilestones));
+}
+function masteryMult(S: GameState, id: string): number {
+  return workerMaxed(S, id) ? CFG.masteryMult : 1;
+}
+
 // --- Multiplier stack ---
 export function multUpgrades(S: GameState): number {
   let m = 1;
@@ -44,57 +80,64 @@ export function multUpgrades(S: GameState): number {
   return m;
 }
 export function multWorkers(S: GameState): number {
-  return Math.pow(CFG.floaterMultPer, workerCount(S, 'floater'))
-       * Math.pow(CFG.millwrightMultPer, workerCount(S, 'millwright'));
+  return Math.pow(CFG.floaterMultPer, workerCount(S, 'floater')) * masteryMult(S, 'floater')
+       * Math.pow(CFG.millwrightMultPer, workerCount(S, 'millwright')) * masteryMult(S, 'millwright')
+       * Math.pow(CFG.haulerMultPer, workerCount(S, 'hauler')) * masteryMult(S, 'hauler');
 }
 export function sectionMult(S: GameState): number { return CFG.sectionOutputMult[S.section] || 1; }
-export function acornMult(S: GameState): number { return Math.pow(CFG.acornBonusPerAcorn, S.acorns || 0); }
+// Keyed off LIFETIME acorns so Grove spending never reduces income. LINEAR
+// (+5% each): earnings span ~6 orders of magnitude, an exponential bonus here
+// would overflow within a few prestiges.
+export function acornMult(S: GameState): number { return 1 + CFG.acornBonusPerAcorn * ((S.stats && S.stats.lifetimeAcorns) || 0); }
 
-// Routing efficiency: 1.0 when forks are set correctly (the default), down to
-// routeEffMin if every fork is misrouted. Misrouted forks also spill driftwood.
-export function misroutedForks(S: GameState): number {
-  const f = S.forks || []; let bad = 0;
-  for (const fk of f) { if (fk.dir !== fk.ideal) bad++; }
-  return bad;
-}
-export function routeEff(S: GameState): number {
-  const f = S.forks || []; if (!f.length) return 1;
-  const bad = misroutedForks(S);
-  // Sturdy Forks upgrade softens the penalty.
-  const soften = 1 - clamp(upgLevel(S, 'forks') * 0.06, 0, 0.6);
-  const frac = (f.length - bad) / f.length;
-  return CFG.routeEffMin + (1 - CFG.routeEffMin) * (1 - (1 - frac) * soften);
-}
+/* ---- Tunables that upgrades / perks modify ---- */
+export function surgeMaxMult(S: GameState): number { return CFG.surgeMaxMult + upgLevel(S, 'kettle') * CFG.surgePerKettle; }
+export function surgeDuration(S: GameState): number { return CFG.surgeDuration + perkLevel(S, 'stamina') * CFG.surgePerStamina; }
+export function goldenRewardMult(S: GameState): number { return 1 + perkLevel(S, 'fortune') * 0.5; }
+export function offlineCapHours(S: GameState): number { return CFG.offlineCapHours + perkLevel(S, 'pools') * CFG.offlineCapPerPool; }
 
-export function autoGnawLogsPerSec(S: GameState): number { return upgLevel(S, 'autognaw') * UPG_BY_ID.autognaw.val; }
-export function workerLogsPerSec(S: GameState): number { return workerCount(S, 'gnawer') * CFG.gnawerLogsPerSec + autoGnawLogsPerSec(S); }
+export function autoGnawLogsPerSec(S: GameState): number {
+  return upgLevel(S, 'autognaw') * UPG_BY_ID.autognaw.val * autoMilestoneMult(S);
+}
+export function workerLogsPerSec(S: GameState): number {
+  return workerCount(S, 'gnawer') * CFG.gnawerLogsPerSec * gnawerMilestoneMult(S) + autoGnawLogsPerSec(S);
+}
 
 // Value of a single log delivered to the deepest station right now.
-// surgeApplied/boostApplied let the sim/idle paths control timed multipliers.
+// surge/boost/frenzy opts let the sim & idle paths control timed multipliers.
 export function valuePerLog(S: GameState, opts?: ValueOpts): number {
   opts = opts || {};
   const surge = opts.surge !== undefined ? opts.surge : (S.surge ? S.surge.mult : 1);
   const boost = opts.boost !== undefined ? opts.boost : (boostActive(S) ? CFG.boostMult : 1);
+  const frenzy = opts.frenzy !== undefined ? opts.frenzy : (frenzyActive(S) ? CFG.frenzyMult : 1);
   return CFG.baseValuePerLog
        * multUpgrades(S) * multWorkers(S)
-       * sectionMult(S) * acornMult(S) * routeEff(S)
-       * surge * boost;
+       * sectionMult(S) * acornMult(S)
+       * surge * boost * frenzy;
 }
 
 // Passive coins/sec from automation only (manual gnaws are event-based).
-export function passiveCps(S: GameState, opts?: ValueOpts): number { return workerLogsPerSec(S) * valuePerLog(S, opts); }
+// A live logjam halves delivery until broken (or until it drifts apart).
+export function jamFactor(S: GameState): number { return (S.jam && S.jam.active) ? CFG.jamPenalty : 1; }
+export function passiveCps(S: GameState, opts?: ValueOpts): number {
+  return workerLogsPerSec(S) * valuePerLog(S, opts) * jamFactor(S);
+}
 
-// Idle floor income (no surge, used for offline / "x/sec" display baseline).
-export function idleCps(S: GameState): number { return workerLogsPerSec(S) * valuePerLog(S, { surge: 1 }); }
+// Idle floor income (no surge/boost/frenzy/jam) — offline + "x/sec" baseline.
+export function idleCps(S: GameState): number {
+  return workerLogsPerSec(S) * valuePerLog(S, { surge: 1, boost: 1, frenzy: 1 });
+}
 
 export function boostActive(S: GameState): boolean { return (S.boostTimeLeft || 0) > 0; }
+export function frenzyActive(S: GameState): boolean { return (S.frenzyTimeLeft || 0) > 0; }
 
 // Total acorns this run's earnings could ever be worth (sqrt scaling).
 export function prestigeEarnable(S: GameState): number {
   return Math.floor(Math.sqrt((S.totalEarnedRun || 0) / CFG.prestigeScaleDivisor));
 }
-// Acorns you'd actually GAIN by prestiging now = total earnable minus held.
-export function prestigeYield(S: GameState): number { return Math.max(0, prestigeEarnable(S) - (S.acorns || 0)); }
+// Acorns you'd actually GAIN by prestiging now = total earnable minus already
+// banked from THIS run (tracked via lifetime so spending can't farm yield).
+export function prestigeYield(S: GameState): number { return prestigeEarnable(S); }
 // Back-compat alias used by the test surface.
 export function prestigeGain(S: GameState): number { return prestigeYield(S); }
 
@@ -123,10 +166,33 @@ export function tryUnlockSection(S: GameState): boolean {
   const c = sectionCost(S);
   if (S.coins < c) return false;
   S.coins -= c; S.section++;
-  // Fresh fork layout for the new section, defaulted to correct (no starvation).
-  S.forks = makeForks(S.section);
   return true;
 }
+
+/* --- Acorn Grove (prestige perks) --- */
+export function perkCost(S: GameState, id: string): number {
+  const p = PERK_BY_ID[id]; if (!p) return Infinity;
+  const lvl = perkLevel(S, id);
+  if (lvl >= p.max) return Infinity;
+  return p.baseCost + lvl * p.costStep;
+}
+export function perkMaxed(S: GameState, id: string): boolean {
+  const p = PERK_BY_ID[id]; return !!p && perkLevel(S, id) >= p.max;
+}
+export function tryBuyPerk(S: GameState, id: string): boolean {
+  const p = PERK_BY_ID[id]; if (!p) return false;
+  const c = perkCost(S, id);
+  if (c === Infinity || (S.acorns || 0) < c) return false;
+  S.acorns -= c;
+  if (!S.perks) S.perks = {};
+  S.perks[id] = perkLevel(S, id) + 1;
+  S.stats.perksBought = (S.stats.perksBought || 0) + 1;
+  // Head-start perks apply to the CURRENT run immediately (feels great).
+  if (id === 'jaws') S.upgrades.teeth = Math.max(S.upgrades.teeth || 0, Math.min(S.perks[id] * 3, 25));
+  if (id === 'kits') { S.workers.gnawer = Math.max(S.workers.gnawer || 0, S.perks[id]); S.firstWorkerHired = true; }
+  return true;
+}
+
 /* --- BULK BUYING (×N / Max shop multiplier) ---
  * Within a single purchase the section (and thus tierCostMult) is constant.
  * For sane counts we sum the per-level ceil'd prices so a bulk buy costs EXACTLY
@@ -210,9 +276,8 @@ export function tryHireWorkerBulk(S: GameState, id: string, n: number): number {
 export function tryPrestige(S: GameState): number | false {
   const gain = prestigeYield(S);
   if (gain < CFG.prestigeMinAcorns) return false;
-  S.acorns = (S.acorns || 0) + gain;
+  grantAcorns(S, gain);
   S.stats.prestiges = (S.stats.prestiges || 0) + 1;
-  S.stats.lifetimeAcorns = (S.stats.lifetimeAcorns || 0) + gain;
   resetRun(S);
   return gain;
 }
@@ -224,18 +289,90 @@ export function gnawComplete(S: GameState, opts?: GnawOpts): { logs: number; gai
   const logs = randi(CFG.logsPerTreeMin, CFG.logsPerTreeMax);
   const v = valuePerLog(S);
   const gained = logs * v;
-  S.coins += gained;
-  S.totalEarnedRun += gained; S.totalEarnedAll += gained;
+  grantCoins(S, gained);
   S.stats.trees = (S.stats.trees || 0) + 1;
   // Surge meter
   S.surge.meter = clamp(S.surge.meter + CFG.surgeFillPerGnaw, 0, 1);
   S.surge.lastGnaw = 0; // seconds since last gnaw (reset)
   if (S.surge.meter >= 1 && S.surge.timeLeft <= 0) {
-    S.surge.timeLeft = CFG.surgeDuration;
+    S.surge.timeLeft = surgeDuration(S);
     S.stats.surges = (S.stats.surges || 0) + 1;
     if (opts && opts.onSurge) opts.onSurge();
   }
   return { logs, gained, value: v };
+}
+
+/* ====================================================================== *
+ * RIVER EVENTS — logjams (tap-to-fix attention hook) and Golden Logs
+ * (tap-to-catch jackpot hook). Scheduled on live-play seconds only, so the
+ * headless sim and offline math are untouched by them.
+ * ====================================================================== */
+export interface EventTickResult { spawnJam: boolean; spawnGold: boolean; jamExpired: boolean }
+
+export function jamUnlocked(S: GameState): boolean {
+  return !!S.firstWorkerHired && (S.playSeconds || 0) >= CFG.jamUnlockPlaySec;
+}
+export function goldUnlocked(S: GameState): boolean {
+  return (S.playSeconds || 0) >= CFG.goldUnlockPlaySec || (S.stats.trees || 0) >= 10;
+}
+
+export function tickEvents(S: GameState, dt: number): EventTickResult {
+  const out: EventTickResult = { spawnJam: false, spawnGold: false, jamExpired: false };
+  if (!S.events) return out;
+  // Logjam lifecycle
+  if (S.jam && S.jam.active) {
+    S.jam.timeLeft -= dt;
+    if (S.jam.timeLeft <= 0) {            // ignored: drifts apart, no reward
+      S.jam = freshJam();
+      S.events.jamIn = rand(CFG.jamMinGap, CFG.jamMaxGap);
+      out.jamExpired = true;
+    }
+  } else if (jamUnlocked(S)) {
+    S.events.jamIn -= dt;
+    if (S.events.jamIn <= 0) {
+      S.jam = { active: true, timeLeft: CFG.jamDuration, tapsLeft: CFG.jamTaps };
+      out.spawnJam = true;
+    }
+  }
+  // Golden Log scheduling (the entity itself lives in the render layer)
+  if (goldUnlocked(S)) {
+    S.events.goldIn -= dt;
+    if (S.events.goldIn <= 0) {
+      S.events.goldIn = rand(CFG.goldMinGap, CFG.goldMaxGap) * Math.pow(CFG.goldLuckyStep, upgLevel(S, 'lucky'));
+      out.spawnGold = true;
+    }
+  }
+  return out;
+}
+
+export type JamTapResult = 'cleared' | 'hit' | false;
+// One player tap on the jam. Returns 'cleared' (+reward granted) on the final tap.
+export function tapJam(S: GameState): JamTapResult {
+  if (!S.jam || !S.jam.active) return false;
+  S.jam.tapsLeft -= 1;
+  if (S.jam.tapsLeft > 0) return 'hit';
+  S.jam = freshJam();
+  S.events.jamIn = rand(CFG.jamMinGap, CFG.jamMaxGap);
+  S.stats.jamsCleared = (S.stats.jamsCleared || 0) + 1;
+  S.surge.meter = clamp(S.surge.meter + CFG.jamSurgeFill, 0, 1);
+  grantCoins(S, jamReward(S));
+  return 'cleared';
+}
+export function jamReward(S: GameState): number {
+  return Math.max(25, idleCps(S) * CFG.jamRewardSeconds) * goldenRewardMult(S);
+}
+
+export interface GoldenOutcome { kind: 'coins' | 'frenzy'; amount: number; seconds: number }
+// Player caught a Golden Log: roll a jackpot (coins) or a Log Rush (frenzy).
+export function catchGolden(S: GameState): GoldenOutcome {
+  S.stats.goldenCaught = (S.stats.goldenCaught || 0) + 1;
+  if (Math.random() < CFG.goldFrenzyChance) {
+    S.frenzyTimeLeft = CFG.frenzySeconds;
+    return { kind: 'frenzy', amount: 0, seconds: CFG.frenzySeconds };
+  }
+  const amount = Math.max(50, idleCps(S) * CFG.goldCoinSeconds, (S.totalEarnedRun || 0) * 0.01) * goldenRewardMult(S);
+  grantCoins(S, amount);
+  return { kind: 'coins', amount, seconds: 0 };
 }
 
 // Advance the economy by dt seconds. dt-LINEAR so sim == live game.
@@ -246,7 +383,7 @@ export function tickEconomy(S: GameState, dt: number): number {
   if (S.surge.timeLeft > 0) {
     S.surge.timeLeft -= dt;
     // ramp toward max while active
-    S.surge.mult = lerp(S.surge.mult, CFG.surgeMaxMult, clamp(dt * 6, 0, 1));
+    S.surge.mult = lerp(S.surge.mult, surgeMaxMult(S), clamp(dt * 6, 0, 1));
     if (S.surge.timeLeft <= 0) { S.surge.timeLeft = 0; S.surge.meter = 0; }
   } else {
     S.surge.mult = lerp(S.surge.mult, 1, clamp(dt * 4, 0, 1));
@@ -254,33 +391,28 @@ export function tickEconomy(S: GameState, dt: number): number {
       S.surge.meter = clamp(S.surge.meter - CFG.surgeMeterDecay * dt, 0, 1);
     }
   }
-  // --- Boost timer ---
+  // --- Timed multipliers ---
   if (S.boostTimeLeft > 0) { S.boostTimeLeft = Math.max(0, S.boostTimeLeft - dt); }
   if (S.boostCooldownLeft > 0) { S.boostCooldownLeft = Math.max(0, S.boostCooldownLeft - dt); }
+  if (S.frenzyTimeLeft > 0) { S.frenzyTimeLeft = Math.max(0, S.frenzyTimeLeft - dt); }
 
-  // --- Passive income ---
+  // --- Passive income (jam-aware) ---
   const earned = passiveCps(S) * dt;
   if (earned > 0) {
     S.coins += earned;
     S.totalEarnedRun += earned; S.totalEarnedAll += earned;
   }
-  // --- Driftwood loss accounting (for the lost/min meter) ---
-  const bad = misroutedForks(S);
-  if (bad > 0) {
-    const lossRate = workerLogsPerSec(S) * valuePerLog(S, { surge: 1 }) * (1 - routeEff(S));
-    S.stats.lostThisMin = (S.stats.lostThisMin || 0) + lossRate * dt;
-  }
   S.playSeconds = (S.playSeconds || 0) + dt;
   return earned;
 }
 
-// Offline / catch-up earnings for elapsed seconds (capped).
+// Offline / catch-up earnings for elapsed seconds (capped; Deep Pools raises it).
 export function computeOffline(S: GameState, elapsedSec: number): { coins: number; capped: boolean; seconds: number; rawSeconds: number } {
-  const cap = CFG.offlineCapHours * 3600;
+  const cap = offlineCapHours(S) * 3600;
   const eff = Math.min(elapsedSec, cap);
-  const coins = idleCps(S) * eff;   // idle floor (no surge/boost) while away
+  const coins = idleCps(S) * eff;   // idle floor (no surge/boost/frenzy) while away
   return { coins, capped: elapsedSec > cap, seconds: eff, rawSeconds: elapsedSec };
 }
 export function grantOffline(S: GameState, coins: number): void {
-  S.coins += coins; S.totalEarnedRun += coins; S.totalEarnedAll += coins;
+  grantCoins(S, coins);
 }

@@ -1,10 +1,11 @@
 /* ====================================================================== *
  * MAIN LOOP — delta time, render decoupled, pause on hidden tab.
- * Plus milestone celebration + visibility/lifecycle handling.
+ * Plus river events (jams / golden logs), milestone celebrations and
+ * visibility/lifecycle handling.
  * ====================================================================== */
 import { S, Game } from './core/store';
 import { CFG } from './config';
-import { tickEconomy } from './core/economy';
+import { tickEconomy, tickEvents } from './core/economy';
 import { saveGame } from './core/save';
 import { isBrowser, nowMs } from './util/env';
 import { fmt } from './util/format';
@@ -29,6 +30,13 @@ function step(dt: number): void {
   Audio.frame();
   // economy (same fn the sim uses)
   const earned = tickEconomy(S, dt);
+  // river events: logjams + golden logs (live play only — never sim/offline)
+  const ev = tickEvents(S, dt);
+  if (Game._events) {
+    if (ev.spawnJam) Game._events.spawnJam();
+    if (ev.jamExpired) Game._events.clearJamVisual(false);
+    if (ev.spawnGold) Game._events.spawnGoldenLog();
+  }
   // gnaw + world
   if (Game._updateGnaw) Game._updateGnaw(dt);
   if (Game.comboTimer > 0) { Game.comboTimer -= dt; if (Game.comboTimer <= 0) Game.combo = 0; }

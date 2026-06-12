@@ -1,6 +1,7 @@
 /* ====================================================================== *
  * AUDIO — fully procedural WebAudio. Voice-pooled + rate-limited so a
  *    busy surged river of hundreds of "saw-chnk" hits never spikes voices.
+ *    Music = warm water drone + a slow pentatonic kalimba pattern.
  *    Fully guarded: game is 100% playable muted / without WebAudio.
  * ====================================================================== */
 export const Audio = (function () {
@@ -11,6 +12,7 @@ export const Audio = (function () {
   let voices = 0; const MAX_VOICES = 14;
   let lastFrameVoices = 0;
   let droneNodes: AudioNode[] | null = null;
+  let melodyTimer: ReturnType<typeof setTimeout> | null = null;
 
   function init(): void {
     if (ready || typeof window === 'undefined') return;
@@ -19,17 +21,17 @@ export const Audio = (function () {
       if (!AC) return;
       ctx = new AC();
       master = ctx.createGain(); master.gain.value = enabled ? 0.6 : 0.0001; master.connect(ctx.destination);
-      musicGain = ctx.createGain(); musicGain.gain.value = musicOn ? 0.18 : 0.0001; musicGain.connect(master);
+      musicGain = ctx.createGain(); musicGain.gain.value = musicOn ? 0.16 : 0.0001; musicGain.connect(master);
       ready = true;
-      startDrone();
+      startMusic();
     } catch { ready = false; }
   }
   function resume(): void { try { if (ctx && ctx.state === 'suspended') ctx.resume(); } catch { /* ignore */ } }
   function setEnabled(on: boolean): void { enabled = on; if (master && ctx) try { master.gain.setTargetAtTime(on ? 0.6 : 0.0001, ctx.currentTime, 0.02); } catch { /* ignore */ } }
   function setMusic(on: boolean): void {
     musicOn = on;
-    if (musicGain && ctx) try { musicGain.gain.setTargetAtTime(on ? 0.18 : 0.0001, ctx.currentTime, 0.05); } catch { /* ignore */ }
-    if (on) startDrone(); else stopDrone();
+    if (musicGain && ctx) try { musicGain.gain.setTargetAtTime(on ? 0.16 : 0.0001, ctx.currentTime, 0.05); } catch { /* ignore */ }
+    if (on) startMusic(); else stopMusic();
   }
 
   function voice(): boolean { // returns true if a voice slot is free (rate-limit)
@@ -86,35 +88,84 @@ export const Audio = (function () {
   function unlock(): void { const seq = [523, 659, 784, 1047]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.16, 'triangle', 0.2), i * 70)); }
   function milestone(): void { const seq = [659, 784, 988, 1319, 1568]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.2, 'triangle', 0.22), i * 80)); }
   function surge(): void { const seq = [392, 523, 659, 880]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.18, 'sawtooth', 0.16), i * 55)); }
-  function spill(): void { tone(300, 0.18, 'sine', 0.12); setTimeout(() => tone(200, 0.2, 'sine', 0.1), 80); }
   function prestige(): void { const seq = [262, 330, 392, 523, 659, 784, 1047]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.25, 'triangle', 0.22), i * 90)); }
+  // River events
+  function jamAlert(): void { tone(180, 0.3, 'square', 0.14); setTimeout(() => tone(150, 0.35, 'square', 0.13), 160); noise(0.3, 0.16, 380, 'lowpass'); }
+  function jamHit(): void { noise(0.07, 0.26, 900, 'bandpass'); tone(120, 0.1, 'square', 0.12); }
+  function jamBreak(): void { noise(0.3, 0.3, 600, 'lowpass'); const seq = [330, 440, 554, 740]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.15, 'triangle', 0.2), i * 55)); }
+  function golden(): void { const seq = [1047, 1319]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.3, 'sine', 0.14), i * 130)); }
+  function goldenWin(): void { const seq = [784, 988, 1175, 1568, 1976]; seq.forEach((f, i) => setTimeout(() => tone(f, 0.2, 'triangle', 0.22), i * 65)); }
 
-  // Gentle ambient water drone (toggleable "music").
-  function startDrone(): void {
-    if (!ready || droneNodes || !ctx || !musicGain) return;
+  /* ---- Music: warm drone + slow pentatonic kalimba ---- */
+  const SCALE = [262, 294, 330, 392, 440, 523, 587, 659];  // C major pentatonic-ish
+  let melodyStep = 0;
+  function scheduleMelody(): void {
+    if (!ready || !musicOn || melodyTimer) return;
+    const loop = (): void => {
+      melodyTimer = setTimeout(() => {
+        melodyTimer = null;
+        if (!musicOn || !ready) return;
+        try {
+          // 1-2 soft plucks per phrase, wandering the scale
+          melodyStep = (melodyStep + (Math.random() < 0.6 ? 1 : -2) + SCALE.length) % SCALE.length;
+          const f = SCALE[melodyStep];
+          pluck(f, 0.9, 0.05);
+          if (Math.random() < 0.35) setTimeout(() => pluck(f * 1.5, 0.8, 0.035), 320);
+        } catch { /* ignore */ }
+        loop();
+      }, 1700 + Math.random() * 1800);
+    };
+    loop();
+  }
+  function pluck(freq: number, dur: number, vol: number): void {
+    if (!ctx || !musicGain) return;
     try {
-      droneNodes = [];
-      [55, 82.4, 110].forEach((f, i) => {
-        const o = ctx!.createOscillator(), g = ctx!.createGain();
-        o.type = 'sine'; o.frequency.value = f;
-        g.gain.value = 0.06 / (i + 1);
-        const lfo = ctx!.createOscillator(), lg = ctx!.createGain();
-        lfo.frequency.value = 0.07 + i * 0.03; lg.gain.value = 0.02;
-        lfo.connect(lg); lg.connect(g.gain);
-        o.connect(g); g.connect(musicGain!);
-        o.start(); lfo.start();
-        droneNodes!.push(o, lfo);
-      });
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      const t = ctx.currentTime;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      // soft attack overtone for the "kalimba" feel
+      const o2 = ctx.createOscillator(), g2 = ctx.createGain();
+      o2.type = 'triangle'; o2.frequency.value = freq * 2;
+      g2.gain.setValueAtTime(0.0001, t);
+      g2.gain.exponentialRampToValueAtTime(vol * 0.3, t + 0.01);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.4);
+      o.connect(g); g.connect(musicGain); o2.connect(g2); g2.connect(musicGain);
+      o.start(t); o.stop(t + dur + 0.05); o2.start(t); o2.stop(t + dur * 0.4 + 0.05);
     } catch { /* ignore */ }
   }
-  function stopDrone(): void {
+  function startMusic(): void {
+    if (!ready || !ctx || !musicGain) return;
+    if (!droneNodes) {
+      try {
+        droneNodes = [];
+        [55, 82.4, 110].forEach((f, i) => {
+          const o = ctx!.createOscillator(), g = ctx!.createGain();
+          o.type = 'sine'; o.frequency.value = f;
+          g.gain.value = 0.06 / (i + 1);
+          const lfo = ctx!.createOscillator(), lg = ctx!.createGain();
+          lfo.frequency.value = 0.07 + i * 0.03; lg.gain.value = 0.02;
+          lfo.connect(lg); lg.connect(g.gain);
+          o.connect(g); g.connect(musicGain!);
+          o.start(); lfo.start();
+          droneNodes!.push(o, lfo);
+        });
+      } catch { /* ignore */ }
+    }
+    scheduleMelody();
+  }
+  function stopMusic(): void {
+    if (melodyTimer) { clearTimeout(melodyTimer); melodyTimer = null; }
     if (!droneNodes) return;
     try { droneNodes.forEach(n => { try { (n as OscillatorNode).stop(); n.disconnect(); } catch { /* ignore */ } }); } catch { /* ignore */ }
     droneNodes = null;
   }
   return {
     init, resume, setEnabled, setMusic, frame,
-    gnaw, timber, splash, chnk, earn, buy, unlock, milestone, surge, spill, prestige,
+    gnaw, timber, splash, chnk, earn, buy, unlock, milestone, surge, prestige,
+    jamAlert, jamHit, jamBreak, golden, goldenWin,
     get ready() { return ready; },
   };
 })();

@@ -80,7 +80,7 @@ export function simulateTimeline(opts?: SimOptions): SimResult {
       }
       // 2) otherwise buy the cheapest beneficial (non-maxed) upgrade/worker
       let best: { id: string } | null = null, bestCost = Infinity, bestKind: 'u' | 'w' | null = null, bestId: string | null = null;
-      for (const u of UPGRADES) { if (u.kind === 'speed' || u.kind === 'route') continue; if (upgradeMaxed(Ssim, u.id)) continue; const c = upgradeCost(Ssim, u.id); if (c < bestCost) { bestCost = c; best = u; bestKind = 'u'; bestId = u.id; } }
+      for (const u of UPGRADES) { if (u.kind === 'speed' || u.kind === 'lucky' || u.kind === 'surge') continue; if (upgradeMaxed(Ssim, u.id)) continue; const c = upgradeCost(Ssim, u.id); if (c < bestCost) { bestCost = c; best = u; bestKind = 'u'; bestId = u.id; } }
       for (const w of WORKERS) { if (workerMaxed(Ssim, w.id)) continue; const c = workerCost(Ssim, w.id); if (c < bestCost) { bestCost = c; best = w; bestKind = 'w'; bestId = w.id; } }
       if (best && bestId && Ssim.coins >= bestCost) {
         let okBuy = false;
